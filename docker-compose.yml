@@ -1,0 +1,88 @@
+version: '3.7'
+
+services:
+  dtrack-apiserver:
+    image: dependencytrack/apiserver:4.9.1
+    container_name: dtrack-apiserver
+    ports:
+      - "8081:8080"
+    volumes:
+      - "dependency-track-data:/data"
+    restart: unless-stopped
+    environment:
+      # Database Configuration
+      - ALPINE_DATABASE_MODE=external
+      - ALPINE_DATABASE_URL=jdbc:postgresql://postgres:5432/dtrack
+      - ALPINE_DATABASE_DRIVER=org.postgresql.Driver
+      - ALPINE_DATABASE_USERNAME=dtrack
+      - ALPINE_DATABASE_PASSWORD=changeme123
+      - ALPINE_DATABASE_POOL_ENABLED=true
+      - ALPINE_DATABASE_POOL_MAX_SIZE=20
+      - ALPINE_DATABASE_POOL_MIN_IDLE=10
+      - ALPINE_DATABASE_POOL_IDLE_TIMEOUT=300000
+      - ALPINE_DATABASE_POOL_MAX_LIFETIME=600000
+      # CORS Configuration
+      - ALPINE_CORS_ENABLED=true
+      - ALPINE_CORS_ALLOW_ORIGIN=*
+      - ALPINE_CORS_ALLOW_METHODS=GET,POST,PUT,DELETE,OPTIONS
+      - ALPINE_CORS_ALLOW_HEADERS=Origin,Content-Type,Authorization,X-Requested-With,Content-Length,Accept,Origin,X-Api-Key
+      # Logging
+      - ALPINE_LOG_LEVEL=INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/api/version || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  dtrack-frontend:
+    image: dependencytrack/frontend:4.9.1
+    container_name: dtrack-frontend
+    ports:
+      - "8082:8080"
+    volumes:
+      - "dependency-track-data:/data"
+    restart: unless-stopped
+    environment:
+      - API_BASE_URL=http://localhost:8081
+      - OIDC_ISSUER=
+      - OIDC_CLIENT_ID=
+      - OIDC_SCOPE=openid profile email
+      - OIDC_FLOW=implicit
+    depends_on:
+      dtrack-apiserver:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:15.4-alpine
+    container_name: dtrack-postgres
+    environment:
+      POSTGRES_DB: dtrack
+      POSTGRES_USER: dtrack
+      POSTGRES_PASSWORD: changeme123
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dtrack -d dtrack"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  dependency-track-data:
+    driver: local
+  postgres-data:
+    driver: local
+
+networks:
+  default:
+    name: dependency-track-network
